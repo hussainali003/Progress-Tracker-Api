@@ -1,14 +1,15 @@
 /**
  * Starts Hussain's Claude routine ("Progress Tracker: answer card comments") through its API trigger,
- * so a comment gets a reply within minutes instead of waiting for the hourly schedule.
+ * so a comment gets a reply as fast as possible.
  *
- * Comments often arrive in bursts, so firing is batched: the first comment schedules one fire about
- * 45 seconds later, and later comments join it. After a fire there is a short cool-down. One routine
- * run answers up to five waiting cards, so a single fire covers the whole burst. The timer lives in
- * memory; if the server restarts before it fires, the hourly schedule still catches the comment.
+ * The first comment fires almost at once (a 3-second pause only absorbs a double submit). Comments that
+ * arrive while a run is already going are collected into one more fire, no sooner than a minute after
+ * the last one, so that run picks up everything the first run started too early to see. A burst of
+ * comments therefore costs at most two runs, not one per comment. The timer lives in memory; if the
+ * server restarts before it fires, the daily review still catches the comment.
  */
-const BATCH_MS = 45 * 1000;
-const COOLDOWN_MS = 3 * 60 * 1000;
+const BATCH_MS = 3 * 1000;
+const COOLDOWN_MS = 60 * 1000;
 
 let timer: NodeJS.Timeout | null = null;
 let lastFiredAt = 0;
