@@ -19,11 +19,14 @@ import {
   updateCard,
 } from "./board";
 import {createDriveFile, listDriveFiles, readDriveFile, updateDriveFile} from "./drive";
+import {addBlock, checkIn, getDay, getSchedule, moveBlock, planBlock} from "./schedule";
 
 const DATE = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
-  .describe("A date as YYYY-MM-DD, in Asia/Karachi");
+  .describe(
+    "A date as YYYY-MM-DD, in the owner's own day (their time zone; work after midnight counts until their day changes)",
+  );
 const KEY = z.string().describe("Card key such as STORY-12");
 const PREFIX = z.string().describe("Project key prefix such as STORY");
 const STATUS = z.enum(STATUSES).describe("later, todo, doing (in progress), review or done");
@@ -216,7 +219,7 @@ export function buildServer() {
     {
       title: "Set daily note",
       description:
-        "Write Claude's note for a day (default today in Karachi). Without a project it is the note across all projects shown on the Today page. Replaces an existing note for that day.",
+        "Write Claude's note for a day (default the owner's today). Without a project it is the note across all projects shown on the Today page. Replaces an existing note for that day.",
       inputSchema: {body: z.string().min(1).describe("Markdown"), date: DATE.optional(), project: PREFIX.optional()},
       annotations: {title: "Set daily note", ...WRITE, idempotentHint: true},
     },
@@ -287,6 +290,94 @@ export function buildServer() {
       annotations: {title: "Create Google Drive file", ...WRITE, ...DRIVE},
     },
     (args) => run(() => createDriveFile(args)),
+  );
+
+  const BLOCK_ID = z.string().describe("A block id from get_day");
+
+  server.registerTool(
+    "get_schedule",
+    {
+      title: "Get schedule",
+      description:
+        "The owner's day (wake and sleep times, time zone, when their day changes) and their usual week of time blocks: what, which days, when, how long, and weekly time goals per project. Claude can't change the usual week; suggest changes in the daily note instead.",
+      annotations: {title: "Get schedule", ...READ},
+    },
+    () => run(getSchedule),
+  );
+
+  server.registerTool(
+    "get_day",
+    {
+      title: "Get day",
+      description:
+        "One day's blocks (default today) with their ids, times in the owner's time zone, status (planned, started, done, partly, skipped, missed), time counted, check-in notes and the cards planned into each. Today and the next 7 days are made from the usual week first if needed.",
+      inputSchema: {date: DATE.optional()},
+      annotations: {title: "Get day", ...READ},
+    },
+    ({date}) => run(() => getDay(date)),
+  );
+
+  server.registerTool(
+    "plan_block",
+    {
+      title: "Plan cards into a block",
+      description:
+        "Put cards into a coming block so the owner knows what to work on in it, for example the right cards for each block when planning the day. Cards they don't finish move to the next time the same block happens.",
+      inputSchema: {block_id: BLOCK_ID, card_keys: z.array(KEY).min(1).max(10)},
+      annotations: {title: "Plan cards into a block", ...WRITE, idempotentHint: true},
+    },
+    (args) => run(() => planBlock(args)),
+  );
+
+  server.registerTool(
+    "add_block",
+    {
+      title: "Add a block for one day",
+      description:
+        "Add a one-off block to today or one of the next 7 days, for example an extra review slot. The usual week doesn't change.",
+      inputSchema: {
+        date: DATE,
+        title: z.string().min(1).max(60),
+        start: z.string().describe("Start time as HH:MM, 24-hour, in the owner's time zone"),
+        minutes: z.number().int().min(15).max(720),
+        project: PREFIX.optional(),
+      },
+      annotations: {title: "Add a block for one day", ...WRITE},
+    },
+    (args) => run(() => addBlock(args)),
+  );
+
+  server.registerTool(
+    "move_block",
+    {
+      title: "Move a block",
+      description: "Move a coming block to a new start time or change its length, for that day only.",
+      inputSchema: {
+        block_id: BLOCK_ID,
+        start: z.string().optional().describe("New start as HH:MM, 24-hour"),
+        minutes: z.number().int().min(15).max(720).optional(),
+      },
+      annotations: {title: "Move a block", ...WRITE, idempotentHint: true},
+    },
+    (args) => run(() => moveBlock(args)),
+  );
+
+  server.registerTool(
+    "check_in",
+    {
+      title: "Check in a block",
+      description:
+        "Record how a block went when the owner tells you in chat: done, partly or skipped, optionally the minutes it really took, the card keys they finished (these move to Done) and a short note.",
+      inputSchema: {
+        block_id: BLOCK_ID,
+        result: z.enum(["done", "partly", "skipped"]),
+        minutes: z.number().int().min(0).max(1440).optional(),
+        finished_cards: z.array(KEY).optional(),
+        note: z.string().max(1000).optional(),
+      },
+      annotations: {title: "Check in a block", ...WRITE, idempotentHint: true},
+    },
+    (args) => run(() => checkIn(args)),
   );
 
   return server;

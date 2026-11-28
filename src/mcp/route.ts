@@ -1,6 +1,7 @@
 import {StreamableHTTPServerTransport} from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {type NextFunction, type Request, type Response, Router} from "express";
 
+import {getUserDay} from "../schedule/day";
 import {hashToken, requestUser, userForToken} from "./context";
 import {buildServer} from "./server";
 
@@ -45,7 +46,8 @@ router.post("/mcp", requireToken, async (req, res) => {
     server.close();
   });
   try {
-    await requestUser.run(res.locals.userId, async () => {
+    const day = await getUserDay(res.locals.userId);
+    await requestUser.run({id: res.locals.userId, zone: day.zone, change: day.change}, async () => {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     });

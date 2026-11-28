@@ -1,8 +1,8 @@
 import {DateTime} from "luxon";
 
 import {pg} from "../config/db";
-import {ZONE} from "../notifications/settings";
 import {requestUser} from "./context";
+import {blocksToday} from "./schedule";
 
 /**
  * Data access for the MCP tools. Every query is scoped to the user whose connector token made the
@@ -16,18 +16,28 @@ export type Status = (typeof STATUSES)[number];
 
 export class ToolError extends Error {}
 
-export function ownerId(): number {
-  const id = requestUser.getStore();
-  if (!id) throw new ToolError("This request has no user. Reconnect with your personal connector token.");
-  return id;
+function current() {
+  const user = requestUser.getStore();
+  if (!user) throw new ToolError("This request has no user. Reconnect with your personal connector token.");
+  return user;
 }
 
+export function ownerId(): number {
+  return current().id;
+}
+
+export function ownerZone(): string {
+  return current().zone;
+}
+
+// Today in the owner's own day: their time zone, and work after midnight still counts until their day changes.
 export function today(): string {
-  return DateTime.now().setZone(ZONE).toISODate() as string;
+  const {zone, change} = current();
+  return DateTime.now().setZone(zone).minus({minutes: change}).toISODate() as string;
 }
 
 export function addDays(iso: string, days: number): string {
-  return DateTime.fromISO(iso, {zone: ZONE}).plus({days}).toISODate() as string;
+  return DateTime.fromISO(iso).plus({days}).toISODate() as string;
 }
 
 export function parseKey(key: string): {prefix: string; number: number} {
@@ -141,6 +151,7 @@ export async function getToday() {
   ]);
   return {
     today: t,
+    blocks_today: await blocksToday(),
     waiting_for_claude: waiting.map((w) => w.key),
     overdue: overdue.map(publicCard),
     due_today: dueToday.map(publicCard),

@@ -3,8 +3,8 @@ import crypto from "node:crypto";
 import type {Request, Response} from "express";
 
 import {pg} from "../config/db";
+import {runUserTick, tickUsers} from "../schedule/reminders";
 import {pushNotification} from "./push";
-import {runReminders, usersWithProjects} from "./reminders";
 
 function sameSecret(given: unknown, expected: string | undefined): boolean {
   if (typeof given !== "string" || !expected) return false;
@@ -39,8 +39,9 @@ export const pushHook = async (req: Request, res: Response) => {
 };
 
 /**
- * cron-job.org calls this every 10 minutes. Each call inserts the morning and evening reminders that
- * are due, and it also keeps the free Render server and the Neon database awake.
+ * cron-job.org calls this every 10 minutes. For each person it makes the day's blocks, sends the morning plan or
+ * night recap when due, and sets exact timers for block reminders in the next few minutes (see schedule/). It also
+ * keeps the free Render server and the Neon database awake.
  */
 export const cronTick = async (req: Request, res: Response) => {
   if (!sameSecret(req.query.key, process.env.CRON_SECRET)) {
@@ -49,11 +50,15 @@ export const cronTick = async (req: Request, res: Response) => {
   }
   try {
     await pg.raw("select 1");
-    const users = await usersWithProjects();
+    const users = await tickUsers();
     const reminders: Record<number, string[]> = {};
     for (const userId of users) {
-      const inserted = await runReminders(userId);
-      if (inserted.length) reminders[userId] = inserted;
+      try {
+        const inserted = await runUserTick(userId);
+        if (inserted.length) reminders[userId] = inserted;
+      } catch (err) {
+        req.log.error({err, user: userId}, "tick failed for one user");
+      }
     }
     res.status(200).json({ok: true, reminders});
   } catch (err) {

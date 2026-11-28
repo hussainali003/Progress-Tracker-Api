@@ -4,11 +4,12 @@ import crypto from "node:crypto";
 import {pg} from "../config/db";
 
 /**
- * Whose board an MCP request works on. `/mcp` resolves the bearer token to a user and runs the
- * whole request inside `requestUser.run(userId, …)`, so every query in board.ts reads the same id
- * without passing it through each tool.
+ * Whose board an MCP request works on, and that person's day. `/mcp` resolves the bearer token to a user, reads
+ * their time zone and day change, and runs the whole request inside `requestUser.run(…)`, so every query in board.ts
+ * and schedule.ts reads the same user and the same "today" without passing them through each tool.
  */
-export const requestUser = new AsyncLocalStorage<number>();
+export type RequestUser = {id: number; zone: string; change: number};
+export const requestUser = new AsyncLocalStorage<RequestUser>();
 
 export function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
