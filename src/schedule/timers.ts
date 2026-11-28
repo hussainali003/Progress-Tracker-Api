@@ -5,15 +5,17 @@ import {getUserDay, timeIn} from "./day";
 /**
  * Exact-time block reminders. The 10-minute cron tick (and a run at boot) looks 11 minutes ahead and sets a timer
  * for each block start and each block end in that window, so a 12:00 reminder goes out at 12:00 rather than at the
- * next tick. Timers live in memory; a restart loses them, but the boot run sets them again and also sends anything
- * that fell due in the last 2 minutes. dedupe_key on notifications makes a second send a no-op.
+ * next tick. Timers live in memory; a restart loses them, but the boot run sets them again. Anything that fell due in
+ * the last 10 minutes (a block added or moved between ticks, or during a restart) is sent at once, worded as
+ * "started at". dedupe_key on notifications makes a second send a no-op.
  */
 const timers = new Map<string, NodeJS.Timeout>();
 
 // Check-ins already asked inside a "next block starts now" notification, so they don't get a second push.
 const foldedCheckIns = new Set<string>();
 
-const LOOK_BACK_MS = 2 * 60_000;
+// A block added or moved between two ticks can start before the next one; it still gets its reminder, just late.
+const LOOK_BACK_MS = 10 * 60_000;
 const LOOK_AHEAD_MS = 11 * 60_000;
 
 // Check-ins wait a little after the block ends, so a back-to-back start can carry the question first.
@@ -92,6 +94,7 @@ async function sendStart(blockId: string, startMs: number) {
   const settings = await pg("notification_settings").where("user_id", b.user_id).first("check_ins");
   const foldPrev = prev && settings?.check_ins !== false;
 
+  const late = Date.now() - startMs > 2 * 60_000;
   let body = `Until ${timeIn(day, end)}.`;
   if (cards.length) {
     body += ` Start with ${cards[0].key} ${cards[0].title}${cards.length > 1 ? ` and ${cards.length - 1} more` : ""}.`;
@@ -103,7 +106,7 @@ async function sendStart(blockId: string, startMs: number) {
   const sent = await insertNotification({
     user_id: b.user_id,
     kind: "block_start",
-    title: `${b.title} starts now`,
+    title: late ? `${b.title} started at ${timeIn(day, new Date(startMs))}` : `${b.title} starts now`,
     body: body.slice(0, 600),
     url: foldPrev ? `/?checkin=${prev.id}&day=${prev.day}` : "/",
     day_block_id: b.id,
