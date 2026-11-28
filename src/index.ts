@@ -6,6 +6,7 @@ import logger from "pino-http";
 
 import authRoute from "./auth/route";
 import commentRoute from "./comments/route";
+import driveRoute from "./drive/route";
 import mcpRoute from "./mcp/route";
 import notificationRoute from "./notifications/route";
 
@@ -32,12 +33,18 @@ app.use(helmet());
 app.use(
   logger({
     redact: {
-      paths: ["req.headers.authorization", 'req.headers["x-hook-secret"]', "req.query.key"],
+      paths: [
+        "req.headers.authorization",
+        'req.headers["x-hook-secret"]',
+        "req.query.key",
+        "req.query.code",
+        "req.query.state",
+      ],
       censor: "[Redacted]",
     },
     serializers: {
       req(req) {
-        req.url = req.url?.replace(/([?&]key=)[^&]*/, "$1[Redacted]");
+        req.url = req.url?.replace(/([?&](?:key|code|state)=)[^&]*/g, "$1[Redacted]");
         return req;
       },
     },
@@ -55,6 +62,8 @@ app.use(notificationRoute);
 app.use(mcpRoute);
 
 app.use(commentRoute);
+
+app.use(driveRoute);
 
 const port = Number(process.env.PORT) || 3000;
 

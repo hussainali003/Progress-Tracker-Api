@@ -18,6 +18,7 @@ import {
   ToolError,
   updateCard,
 } from "./board";
+import {createDriveFile, listDriveFiles, readDriveFile, updateDriveFile} from "./drive";
 
 const DATE = z
   .string()
@@ -232,6 +233,60 @@ export function buildServer() {
       annotations: {title: "Send notification", ...WRITE, openWorldHint: true},
     },
     (args) => run(() => sendNotification(args)),
+  );
+
+  const FILE = z.string().min(1).describe("A Drive file id from list_drive_files, or the file's exact name");
+  const DRIVE = {openWorldHint: true};
+
+  server.registerTool(
+    "list_drive_files",
+    {
+      title: "List Google Drive story files",
+      description:
+        "The Google Drive files and folders the owner picked for Claude (folders include the files inside them). Only these, and files Claude created, can be read or written.",
+      annotations: {title: "List Google Drive story files", ...READ, ...DRIVE},
+    },
+    () => run(listDriveFiles),
+  );
+
+  server.registerTool(
+    "read_drive_file",
+    {
+      title: "Read Google Drive file",
+      description: "The full text of a picked Drive file. Google Docs come back as Markdown.",
+      inputSchema: {file: FILE},
+      annotations: {title: "Read Google Drive file", ...READ, ...DRIVE},
+    },
+    ({file}) => run(() => readDriveFile(file)),
+  );
+
+  server.registerTool(
+    "update_drive_file",
+    {
+      title: "Update Google Drive file",
+      description:
+        "Replace the whole text of a picked Drive file. Read it first and send back the complete new text, not just the changed part. For a Google Doc, send Markdown and Drive formats it. Drive keeps the old version in its version history.",
+      inputSchema: {file: FILE, text: z.string().describe("The complete new content")},
+      annotations: {title: "Update Google Drive file", ...WRITE, ...DRIVE, idempotentHint: true},
+    },
+    ({file, text}) => run(() => updateDriveFile(file, text)),
+  );
+
+  server.registerTool(
+    "create_drive_file",
+    {
+      title: "Create Google Drive file",
+      description:
+        "Create a new file in the owner's Google Drive, optionally inside a picked folder. By default it is a Google Doc made from the Markdown you send; set google_doc false for a plain .md file.",
+      inputSchema: {
+        name: z.string().min(1).max(200),
+        text: z.string().describe("Markdown"),
+        folder: z.string().optional().describe("A picked folder's id or exact name"),
+        google_doc: z.boolean().optional().describe("Default true"),
+      },
+      annotations: {title: "Create Google Drive file", ...WRITE, ...DRIVE},
+    },
+    (args) => run(() => createDriveFile(args)),
   );
 
   return server;
