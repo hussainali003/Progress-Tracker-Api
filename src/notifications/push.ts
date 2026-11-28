@@ -1,7 +1,12 @@
 import webpush from "web-push";
 
 import {pg} from "../config/db";
-import {getSettings, isQuietTime, karachiNow} from "./settings";
+import {actionUrl} from "../schedule/actions";
+import {getUserDay, isAsleep} from "../schedule/day";
+import {getSettings} from "./settings";
+
+// Kinds that still push while the person is asleep: a test proves a device works, and block reminders were asked for.
+const ALWAYS_PUSH = new Set(["test", "block_start", "check_in"]);
 
 let configured = false;
 
@@ -29,9 +34,7 @@ export async function pushNotification(notificationId: string): Promise<PushResu
   const settings = await getSettings(notification.user_id);
   if (!settings.push_enabled) return {status: "skipped", reason: "push is off"};
 
-  // A test always goes through, so the settings page can prove a device works at any hour.
-  const {time} = karachiNow();
-  if (notification.kind !== "test" && isQuietTime(time, settings.quiet_start, settings.quiet_end)) {
+  if (!ALWAYS_PUSH.has(notification.kind) && isAsleep(await getUserDay(notification.user_id))) {
     return {status: "skipped", reason: "quiet hours"};
   }
 
@@ -43,12 +46,21 @@ export async function pushNotification(notificationId: string): Promise<PushResu
     .whereNull("read_at")
     .count<{count: string}[]>("id as count");
 
+  // Buttons become signed links the service worker can call without the app open; browsers without buttons ignore them.
+  const actions = (Array.isArray(notification.actions) ? notification.actions : [])
+    .map((a: {action: string; title: string; block_id: string}) => {
+      const url = actionUrl(notification.user_id, a.block_id, a.action);
+      return url ? {action: a.action, title: a.title, url} : null;
+    })
+    .filter(Boolean);
+
   const payload = JSON.stringify({
     title: notification.title,
     body: notification.body,
     url: notification.url,
     tag: notification.id,
     badge: Number(count),
+    actions,
   });
 
   let sent = 0;
