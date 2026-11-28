@@ -18,13 +18,14 @@ Express 5, `@modelcontextprotocol/sdk` + `zod` (MCP server), Knex + `pg` (Postgr
 
 ## Architecture
 
-App data lives in Hasura GraphQL (the frontend talks to Hasura directly), and the schema and Hasura metadata are code in the **Progress-Tracker-Hasura** repo. This service issues Hasura-compatible JWTs, handles account flows, and serves the few REST routes outside services must call: `/health`, `/cron/tick`, `/hooks/push` and `/mcp`. Don't add other REST routes for app data. Hosted on Render's free plan (sleeps after ~15 idle minutes, no persistent disk — keep all state in Postgres); `main` auto-deploys.
+App data lives in Hasura GraphQL (the frontend talks to Hasura directly), and the schema and Hasura metadata are code in the **Progress-Tracker-Hasura** repo. This service issues Hasura-compatible JWTs, handles account flows, and serves the few REST routes outside services must call: `/health`, `/cron/tick`, `/hooks/push`, `/hooks/comment` and `/mcp`. Don't add other REST routes for app data. Hosted on Render's free plan (sleeps after ~15 idle minutes, no persistent disk — keep all state in Postgres); `main` auto-deploys.
 
 ### Routing
 [src/index.ts](src/index.ts) is the entrypoint: sets up Express middleware (`cors`, `helmet`, `pino-http`, `express.json()`) and mounts the single feature router:
 - `/auth` → [src/auth/route.ts](src/auth/route.ts)
 - `/health`, `/cron/tick`, `/hooks/push` → [src/notifications/route.ts](src/notifications/route.ts) (mounted at the root)
 - `POST /mcp` → [src/mcp/route.ts](src/mcp/route.ts) (mounted at the root)
+- `POST /hooks/comment` → [src/comments/route.ts](src/comments/route.ts) (mounted at the root)
 
 ### Feature folder pattern
 Each feature lives under `src/<feature>/` with `controller.ts` (route handlers) and `route.ts` (wires handlers to an Express `Router`, exported as default). Route paths are verb-style rather than RESTful (e.g. `POST /auth/login`) — follow that style when adding endpoints.
@@ -40,6 +41,10 @@ Each feature lives under `src/<feature>/` with `controller.ts` (route handlers) 
 - [board.ts](src/mcp/board.ts) does the data access with Knex, always scoped to the token's user via `ownerId()`; writes are marked `created_by`/`author = 'claude'`; cards are addressed by key (`STORY-12`), never uuid; dates are `YYYY-MM-DD` in Asia/Karachi. A `ToolError` becomes a readable `isError` result; anything else becomes a generic error.
 - It talks to Postgres directly rather than through Hasura with the admin secret: same database and same triggers (card numbers, `done_on`, the `notification_created` push), one less secret on Render.
 
+### Live comment replies
+- Hasura's `comment_created` event trigger posts every `card_comments` insert to `/hooks/comment` (same `x-hook-secret` as `/hooks/push`). Only `author = 'me'` comments on boards of `CLAUDE_TRIGGER_USER_ID` count.
+- [fire.ts](src/comments/fire.ts) batches them (fire ~45 s after the first comment, 3 min cool-down, in-memory timer) and POSTs to `CLAUDE_TRIGGER_URL` (the owner's Claude routine "answer card comments", API trigger) with `Authorization: Bearer $CLAUDE_TRIGGER_TOKEN` and a short `text`. The routine runs on the owner's Claude subscription with the Progress Tracker connector and answers via `get_waiting_comments` / `add_comment`. Optional `CLAUDE_TRIGGER_BETA` adds an `anthropic-beta` header. The response status is logged as "claude routine fired".
+
 ### Shared middleware
 [src/middleware/auth.ts](src/middleware/auth.ts) exports the single `authMiddleware` used by every protected route — it verifies the JWT (`jwt.verify(token, process.env.JWT_SECRET)`) and sets `req.user = { id: decoded.sub }`. Import it as `../middleware/auth`; do not add per-feature copies. The `auth` login/register/forgot-password/reset-password routes are intentionally unprotected — only `GET /auth/me` is guarded.
 
@@ -53,7 +58,7 @@ Each feature lives under `src/<feature>/` with `controller.ts` (route handlers) 
 [src/config/db.ts](src/config/db.ts) exports a single Knex instance (`pg`) configured from `PG_CONNECTION_STRING`. There is no migration framework and no schema files in the repo — table schemas (`users`, `password_resets`) must be inferred from the queries; schema changes are run manually against Neon. The v2 tables (projects, cards, notifications, push_subscriptions, notification_settings, …) are created by migrations in Progress-Tracker-Hasura; this API reads and writes them directly with Knex. Inserting into `notifications` fires the Hasura event trigger `notification_created`, even when the insert comes from here.
 
 ### Env vars
-`PG_CONNECTION_STRING`, `JWT_SECRET`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `FRONTEND_URL` (used to build the password-reset link), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET` (the `?key=` cron-job.org sends), `HOOK_SECRET` (the `x-hook-secret` header Hasura's event trigger sends). Locally in `.env` (gitignored); in production they are Render environment variables.
+`PG_CONNECTION_STRING`, `JWT_SECRET`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `FRONTEND_URL` (used to build the password-reset link), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET` (the `?key=` cron-job.org sends), `HOOK_SECRET` (the `x-hook-secret` header Hasura's event triggers send), `CLAUDE_TRIGGER_URL`, `CLAUDE_TRIGGER_TOKEN`, `CLAUDE_TRIGGER_USER_ID` (live comment replies; the token is set by the owner in Render). Locally in `.env` (gitignored); in production they are Render environment variables.
 
 ## Conventions
 
