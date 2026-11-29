@@ -119,6 +119,7 @@ export async function listProjects() {
       "p.status",
       "p.color",
       "p.description",
+      "p.claude_brief as brief",
       pg.raw("count(c.id) filter (where c.status <> 'done')::int as open"),
       pg.raw("count(c.id) filter (where c.status <> 'done' and c.due_date < ?)::int as overdue", [t]),
       pg.raw("count(c.id) filter (where c.status <> 'done' and c.due_date between ? and ?)::int as due_this_week", [
@@ -359,9 +360,39 @@ export async function getWaitingComments(limit = 5) {
   const rows = await waitingQuery(Math.min(Math.max(limit, 1), 20));
   const cards = await Promise.all(rows.map((r) => getCard(r.key)));
   const total = (await waitingQuery(1000)).length;
+  const prefixes = [...new Set(cards.map((c) => String(c.key).split("-")[0]))];
+  const briefs = prefixes.length
+    ? await pg("projects")
+        .where("user_id", ownerId())
+        .whereIn("key_prefix", prefixes)
+        .select("key_prefix", "name", "claude_brief")
+    : [];
   return {
     waiting_total: total,
     returned: cards.length,
+
+    // Each waiting card's project brief: follow it when answering comments on that project's cards.
+    project_briefs: Object.fromEntries(
+      briefs.map((b) => [
+        b.key_prefix,
+        {name: b.name, brief: b.claude_brief || "(no brief yet: answer plainly and ask the owner to add one)"},
+      ]),
+    ),
     cards: cards.map((card, i) => ({...card, waiting_since: rows[i].waiting_since})),
+  };
+}
+
+// One project's brief for its Claude manager, with what the brief works on.
+export async function getProjectBrief(prefix: string) {
+  const project = await getProject(prefix);
+  const areas = await pg("areas").where("project_id", project.id).orderBy("sort_order").pluck("name");
+  return {
+    project: project.key_prefix,
+    name: project.name,
+    status: project.status,
+    description: project.description,
+    brief: project.claude_brief || "(no brief yet)",
+    weekly_goal_hours: project.weekly_goal_minutes ? project.weekly_goal_minutes / 60 : null,
+    areas,
   };
 }

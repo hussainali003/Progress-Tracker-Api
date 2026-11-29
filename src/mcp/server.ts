@@ -8,6 +8,7 @@ import {
   createProject,
   getBoard,
   getCard,
+  getProjectBrief,
   getToday,
   getWaitingComments,
   listAreas,
@@ -64,6 +65,18 @@ export function buildServer() {
   );
 
   server.registerTool(
+    "get_project",
+    {
+      title: "Get project brief",
+      description:
+        "One project's brief for its Claude manager (what to do for this project and how), with its description, areas and weekly time goal. Read it before working on the project or answering comments on its cards, and follow it.",
+      inputSchema: {project: PREFIX},
+      annotations: {title: "Get project brief", ...READ},
+    },
+    ({project}) => run(() => getProjectBrief(project)),
+  );
+
+  server.registerTool(
     "get_today",
     {
       title: "Get today",
@@ -79,7 +92,7 @@ export function buildServer() {
     {
       title: "Get comments waiting for Claude",
       description:
-        "Cards where the owner's newest comment hasn't been answered by Claude yet, oldest first, each with full details and comments. waiting_total says how many are waiting in all. Reply with add_comment; a card stops waiting once Claude has commented after the owner.",
+        "Cards where the owner's newest comment hasn't been answered by Claude yet, oldest first, each with full details and comments, plus project_briefs: the brief of each card's project, to follow when answering. waiting_total says how many are waiting in all. Reply with add_comment; a card stops waiting once Claude has commented after the owner.",
       inputSchema: {limit: z.number().int().min(1).max(20).optional().describe("How many cards to return (default 5)")},
       annotations: {title: "Get comments waiting for Claude", ...READ},
     },
