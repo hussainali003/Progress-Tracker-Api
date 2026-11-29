@@ -3,15 +3,18 @@ import {DateTime} from "luxon";
 import {pg} from "../config/db";
 import {partlyMinutes} from "../schedule/actions";
 import {clockLabel, dayMinutes, durationLabel, getUserDay, minutesOf} from "../schedule/day";
-import {addDays, ownerId, ownerZone, parseKey, ToolError, today} from "./board";
+import {addDays, findArea, getProject, ownerId, ownerZone, parseKey, ToolError, today} from "./board";
 
 /**
  * Schedule tools for MCP: the owner's day settings and usual week, each day's blocks with their cards and
- * check-ins, planning cards into blocks, one-off blocks, moving a day's block, and checking in. Blocks are addressed
- * by the id get_day returns (cards stay addressed by key). Claude never edits the usual week; it suggests changes.
+ * check-ins, planning cards into blocks, one-off blocks, moving a day's block, checking in, and adding or changing
+ * usual-week blocks. Day blocks are addressed by the id get_day returns, usual-week blocks by the id get_schedule
+ * returns (cards stay addressed by key). Usual-week blocks are paused, never deleted: the database's triggers move
+ * their coming untouched days along with every change.
  */
 
-const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+export type WeekdayName = (typeof WEEKDAY_NAMES)[number];
 const OPEN = ["planned", "started"];
 
 function daysLabel(mask: number): string {
@@ -26,22 +29,23 @@ function localTime(at: Date | string): string {
   return clockLabel(t.hour * 60 + t.minute);
 }
 
-function checkDate(date: string) {
+export function checkDate(date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ToolError(`"${date}" is not a date. Use YYYY-MM-DD.`);
 }
 
-function checkTime(time: string) {
+export function checkTime(time: string) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new ToolError(`"${time}" is not a time. Use HH:MM, 24-hour.`);
 }
 
-export async function getSchedule() {
-  const day = await getUserDay(ownerId());
-  const blocks = await pg("schedule_blocks as b")
+// The usual week's blocks with their project and area, as get_schedule and the usual-week tools show them.
+function usualBlocks() {
+  return pg("schedule_blocks as b")
     .leftJoin("projects as p", "p.id", "b.project_id")
     .leftJoin("areas as a", "a.id", "b.area_id")
     .where("b.user_id", ownerId())
     .orderBy("b.start_time")
     .select(
+      "b.id",
       "b.title",
       "b.kind",
       "p.key_prefix as project",
@@ -53,6 +57,27 @@ export async function getSchedule() {
       "b.check_in",
       "b.paused",
     );
+}
+
+function publicUsualBlock(b: Awaited<ReturnType<typeof usualBlocks>>[number]) {
+  return {
+    id: b.id,
+    title: b.title,
+    kind: b.kind,
+    project: b.project,
+    area: b.area,
+    days: daysLabel(b.weekdays),
+    start: b.start,
+    length: durationLabel(b.minutes),
+    reminder: b.remind,
+    check_in: b.check_in,
+    paused: b.paused,
+  };
+}
+
+export async function getSchedule() {
+  const day = await getUserDay(ownerId());
+  const blocks = await usualBlocks();
   const goals = await pg("projects")
     .where("user_id", ownerId())
     .whereNotNull("weekly_goal_minutes")
@@ -67,18 +92,7 @@ export async function getSchedule() {
       time_zone: day.zone,
       day_changes_at: clockLabel(day.change),
     },
-    usual_week: blocks.map((b) => ({
-      title: b.title,
-      kind: b.kind,
-      project: b.project,
-      area: b.area,
-      days: daysLabel(b.weekdays),
-      start: b.start,
-      length: durationLabel(b.minutes),
-      reminder: b.remind,
-      check_in: b.check_in,
-      paused: b.paused,
-    })),
+    usual_week: blocks.map(publicUsualBlock),
     weekly_goals: goals.map((g) => ({project: g.project, hours: g.weekly_goal_minutes / 60})),
   };
 }
@@ -290,6 +304,99 @@ export async function checkIn(args: {
       });
   });
   return {checked_in: block.id, result: args.result, finished_cards: args.finished_cards ?? []};
+}
+
+function weekdayMask(days: WeekdayName[]): number {
+  return days.reduce((mask, d) => mask | (1 << WEEKDAY_NAMES.indexOf(d)), 0);
+}
+
+// A project by prefix and, when given, one of its areas by name, as ids for a usual-week block.
+async function projectAndArea(project: string | null | undefined, area: string | null | undefined) {
+  if (!project) {
+    if (area) throw new ToolError("An area needs a project. Send the project too.");
+    return {projectId: null, areaId: null};
+  }
+  const p = await getProject(project);
+  const a = area ? await findArea(p.id, area) : null;
+  return {projectId: p.id as string, areaId: (a?.id as string | undefined) ?? null};
+}
+
+async function shownUsualBlock(id: string) {
+  const row = await usualBlocks().where("b.id", id).first();
+  return publicUsualBlock(row);
+}
+
+export async function addUsualBlock(args: {
+  title: string;
+  days: WeekdayName[];
+  start: string;
+  minutes: number;
+  project?: string;
+  area?: string;
+  reminder?: boolean;
+  check_in?: boolean;
+}) {
+  checkTime(args.start);
+  const {projectId, areaId} = await projectAndArea(args.project, args.area);
+  const [row] = await pg("schedule_blocks")
+    .insert({
+      user_id: ownerId(),
+      title: args.title.slice(0, 60),
+      kind: projectId ? "work" : "routine",
+      project_id: projectId,
+      area_id: areaId,
+      weekdays: weekdayMask(args.days),
+      start_time: args.start,
+      minutes: args.minutes,
+      remind: args.reminder ?? true,
+      check_in: args.check_in ?? true,
+    })
+    .returning("id");
+  return {added: await shownUsualBlock(row.id)};
+}
+
+export async function changeUsualBlock(args: {
+  id: string;
+  title?: string;
+  days?: WeekdayName[];
+  start?: string;
+  minutes?: number;
+  project?: string | null;
+  area?: string | null;
+  reminder?: boolean;
+  check_in?: boolean;
+  paused?: boolean;
+}) {
+  if (!/^[0-9a-f-]{36}$/i.test(args.id))
+    throw new ToolError(`"${args.id}" is not a usual-week block id. Use an id from get_schedule.`);
+  const block = await pg("schedule_blocks").where({id: args.id, user_id: ownerId()}).first();
+  if (!block) throw new ToolError("No usual-week block with that id. Call get_schedule to see the ids.");
+  const set: Record<string, unknown> = {};
+  if (args.title !== undefined) set.title = args.title.slice(0, 60);
+  if (args.days !== undefined) set.weekdays = weekdayMask(args.days);
+  if (args.start !== undefined) {
+    checkTime(args.start);
+    set.start_time = args.start;
+  }
+  if (args.minutes !== undefined) set.minutes = args.minutes;
+  if (args.reminder !== undefined) set.remind = args.reminder;
+  if (args.check_in !== undefined) set.check_in = args.check_in;
+  if (args.paused !== undefined) set.paused = args.paused;
+  if (args.project !== undefined || args.area !== undefined) {
+    const project =
+      args.project !== undefined
+        ? args.project
+        : block.project_id
+          ? ((await pg("projects").where("id", block.project_id).first("key_prefix"))?.key_prefix ?? null)
+          : null;
+    const {projectId, areaId} = await projectAndArea(project, args.area ?? null);
+    set.project_id = projectId;
+    set.area_id = areaId;
+    if (block.kind !== "claude") set.kind = projectId ? "work" : "routine";
+  }
+  if (Object.keys(set).length === 0) throw new ToolError("Send at least one thing to change.");
+  await pg("schedule_blocks").where("id", block.id).update(set);
+  return {changed: await shownUsualBlock(block.id)};
 }
 
 // Today's blocks in short form, for get_today.

@@ -81,7 +81,7 @@ export async function getProject(prefix: string) {
   return project;
 }
 
-async function findArea(projectId: string, name: string) {
+export async function findArea(projectId: string, name: string) {
   const area = await pg("areas")
     .where("project_id", projectId)
     .whereRaw("lower(name) = lower(?)", [name.trim()])
@@ -95,7 +95,7 @@ async function findArea(projectId: string, name: string) {
   return area;
 }
 
-async function findCard(key: string) {
+export async function findCard(key: string) {
   const {prefix, number} = parseKey(key);
   const card = await cardQuery()
     .where({"p.key_prefix": prefix, "c.number": number})
