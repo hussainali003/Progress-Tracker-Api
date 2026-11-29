@@ -91,18 +91,16 @@ Each feature lives under `src/<feature>/` with `controller.ts` (route handlers) 
 
 ## Issue workflow
 
-Follow this exact sequence when picking up a GitHub issue in this repo. Never commit directly to `main` — always via a branch and PR.
+This is the owner's personal project: changes go straight to live and he tests them there. Follow this sequence when picking up a GitHub issue or any other change. Never commit directly to `main`: always through a branch and a PR.
 
 1. `git pull` on `main` before starting anything.
-2. Run `npm run lint` and `npm run check-ts` on the freshly pulled code. If either reports pre-existing errors, stop and fix those first — do not start the requested issue on top of a broken base.
-3. Once the base is clean, read the GitHub issue (`gh issue view <number>`) to understand the actual problem before writing any code.
-4. Create a new branch off `main` for the fix.
-5. Implement the fix on that branch.
-6. Hand the change over to the user to test. **The user does the testing — do not try to verify the fix yourself**, and do not start a dev server or exercise the flow to check it. Say what changed and what is worth looking at, then stop and wait.
-7. Only after the user has said the change works, run `npm run lint`, `npm run check-ts`, and `npm run build`.
-8. Commit the change.
-9. Push and open a PR whose body includes `Fixes #<issue-number>` (or `Closes`/`Resolves`) so the issue auto-closes when the PR merges.
+2. Run `npm run lint` and `npm run check-ts` on the freshly pulled code. If either reports pre-existing errors, fix those first, so the change doesn't start on a broken base.
+3. If there's a GitHub issue, read it (`gh issue view <number>`) to understand the actual problem before writing any code.
+4. Create a new branch off `main`.
+5. Implement the change on that branch.
+6. Run `npm run lint`, `npm run check-ts` and `npm run build`, and fix anything they report.
+7. Commit, push, and open a PR. When there's an issue, the body includes `Fixes #<issue-number>` (or `Closes`/`Resolves`) so it closes on merge.
+8. Merge the PR (squash) right away. Don't wait for the owner to test before committing or merging.
+9. Tell the owner what changed and what to check on the live site.
 
-**Never commit before the user has confirmed the change works.** Waiting is the default — do not commit speculatively, and do not read a general remark ("looks good", "fine so far") as a test result. If it is unclear whether they actually ran it, ask.
-
-When writing the PR's testing section, describe only what was actually done: the checks from step 7 are yours to claim, the manual testing is the user's. Do not write that something was verified in a browser on the strength of an ambiguous reply.
+When writing the PR's testing section, describe only what was actually done: the checks from step 6 are yours to claim, and the owner tests on live. Never write that something was verified in a browser unless it really was.
