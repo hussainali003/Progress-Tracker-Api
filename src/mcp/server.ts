@@ -20,7 +20,18 @@ import {
   updateCard,
 } from "./board";
 import {createDriveFile, listDriveFiles, readDriveFile, updateDriveFile} from "./drive";
-import {addBlock, checkIn, getDay, getSchedule, moveBlock, planBlock} from "./schedule";
+import {getProgress, getSkills, recordScores} from "./progress";
+import {
+  addBlock,
+  addUsualBlock,
+  changeUsualBlock,
+  checkIn,
+  getDay,
+  getSchedule,
+  moveBlock,
+  planBlock,
+  WEEKDAY_NAMES,
+} from "./schedule";
 
 const DATE = z
   .string()
@@ -312,7 +323,7 @@ export function buildServer() {
     {
       title: "Get schedule",
       description:
-        "The owner's day (wake and sleep times, time zone, when their day changes) and their usual week of time blocks: what, which days, when, how long, and weekly time goals per project. Claude can't change the usual week; suggest changes in the daily note instead.",
+        "The owner's day (wake and sleep times, time zone, when their day changes) and their usual week of time blocks with their ids: what, which days, when, how long, and weekly time goals per project. Change the usual week with add_usual_block and change_usual_block.",
       annotations: {title: "Get schedule", ...READ},
     },
     () => run(getSchedule),
@@ -391,6 +402,111 @@ export function buildServer() {
       annotations: {title: "Check in a block", ...WRITE, idempotentHint: true},
     },
     (args) => run(() => checkIn(args)),
+  );
+
+  const DAYS = z
+    .array(z.enum(WEEKDAY_NAMES))
+    .min(1)
+    .max(7)
+    .describe('Weekdays the block happens on, e.g. ["Mon", "Wed", "Fri"]; all seven for every day');
+  const USUAL_ID = z.string().describe("A usual-week block id from get_schedule");
+
+  server.registerTool(
+    "add_usual_block",
+    {
+      title: "Add a usual-week block",
+      description:
+        "Add a block to the owner's usual week, from now on: the coming days get it at once. Only when the owner asked for it or agreed to a routine change; tell them what you added.",
+      inputSchema: {
+        title: z.string().min(1).max(60),
+        days: DAYS,
+        start: z.string().describe("Start time as HH:MM, 24-hour, in the owner's time zone"),
+        minutes: z.number().int().min(15).max(720),
+        project: PREFIX.optional().describe("Project key prefix; without one it's a routine block"),
+        area: z.string().optional().describe("An area of that project"),
+        reminder: z.boolean().optional().describe("Notify when it starts (default true)"),
+        check_in: z.boolean().optional().describe('Ask "How did it go?" when it ends (default true)'),
+      },
+      annotations: {title: "Add a usual-week block", ...WRITE},
+    },
+    (args) => run(() => addUsualBlock(args)),
+  );
+
+  server.registerTool(
+    "change_usual_block",
+    {
+      title: "Change a usual-week block",
+      description:
+        "Change a block of the owner's usual week from now on: title, days, start, length, project or area, reminder, check-in, or pause it (paused blocks stop appearing; unpause to bring it back). Coming days follow unless they were changed for that day only; past days stay as they were. Only when the owner asked for it or agreed to a routine change; tell them what changed.",
+      inputSchema: {
+        id: USUAL_ID,
+        title: z.string().min(1).max(60).optional(),
+        days: DAYS.optional(),
+        start: z.string().optional().describe("New start as HH:MM, 24-hour"),
+        minutes: z.number().int().min(15).max(720).optional(),
+        project: PREFIX.nullable().optional().describe("New project prefix, or null to make it a routine block"),
+        area: z.string().nullable().optional().describe("An area of the block's project, or null to clear it"),
+        reminder: z.boolean().optional(),
+        check_in: z.boolean().optional(),
+        paused: z.boolean().optional(),
+      },
+      annotations: {title: "Change a usual-week block", ...WRITE, idempotentHint: true},
+    },
+    (args) => run(() => changeUsualBlock(args)),
+  );
+
+  server.registerTool(
+    "record_scores",
+    {
+      title: "Record skill scores",
+      description:
+        "Save the owner's scores in one or more skills of a project, for example after a test or a class: each skill's score out of out_of (default 100). Use the same skill names every time so progress shows as one line per skill. Returns each skill's previous score and the change.",
+      inputSchema: {
+        project: PREFIX,
+        scores: z
+          .array(
+            z.object({
+              skill: z.string().min(1).max(80).describe('e.g. "Grammar: tenses"'),
+              score: z.number().min(0),
+              out_of: z.number().positive().optional().describe("Default 100"),
+            }),
+          )
+          .min(1)
+          .max(20),
+        date: DATE.optional().describe("The day of the test (default today)"),
+        card_key: KEY.optional().describe("The test or class card"),
+        note: z.string().max(500).optional(),
+      },
+      annotations: {title: "Record skill scores", ...WRITE},
+    },
+    (args) => run(() => recordScores(args)),
+  );
+
+  server.registerTool(
+    "get_skills",
+    {
+      title: "Get skills",
+      description:
+        "Every skill the owner has been scored in (one project, or all), with the latest, first and best score as percents, the change over the last 7 and 30 days, how often it was tested, and its recent history.",
+      inputSchema: {
+        project: PREFIX.optional(),
+        since: DATE.optional().describe("Only show history from this day (the summary still uses everything)"),
+      },
+      annotations: {title: "Get skills", ...READ},
+    },
+    (args) => run(() => getSkills(args)),
+  );
+
+  server.registerTool(
+    "get_progress",
+    {
+      title: "Get progress",
+      description:
+        "A summary of any stretch of days (default the last 7, at most 92), for weekly and monthly reviews: per project the time against its weekly goal, blocks kept and cards done; routines kept (like a daily walk); how each skill's score moved; and blocks kept per day.",
+      inputSchema: {from: DATE.optional(), to: DATE.optional().describe("Default today")},
+      annotations: {title: "Get progress", ...READ},
+    },
+    (args) => run(() => getProgress(args)),
   );
 
   return server;
