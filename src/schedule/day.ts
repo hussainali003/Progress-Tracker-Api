@@ -87,11 +87,6 @@ export function clockLabel(minutes: number, short = false): string {
   return `${h12}:${String(minute).padStart(2, "0")} ${suffix}`;
 }
 
-export function timeIn(day: UserDay, at: Date | string): string {
-  const t = DateTime.fromJSDate(new Date(at)).setZone(day.zone);
-  return clockLabel(t.hour * 60 + t.minute);
-}
-
 // "2h 30m", "45m".
 export function durationLabel(minutes: number): string {
   const total = Math.max(0, Math.round(minutes));

@@ -2,7 +2,6 @@ import "dotenv/config";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import pino from "pino";
 import logger from "pino-http";
 
 import authRoute from "./auth/route";
@@ -10,9 +9,7 @@ import commentRoute from "./comments/route";
 import driveRoute from "./drive/route";
 import mcpRoute from "./mcp/route";
 import notificationRoute from "./notifications/route";
-import {runUserTick, tickUsers} from "./schedule/reminders";
 import scheduleRoute from "./schedule/route";
-import {setTimerLogger} from "./schedule/timers";
 
 const app = express();
 
@@ -75,25 +72,6 @@ app.use(scheduleRoute);
 
 const port = Number(process.env.PORT) || 3000;
 
-const background = pino();
-setTimerLogger(background);
-
-/**
- * Block reminder timers live in memory, so a fresh start (a deploy, or Render waking the server) runs one tick
- * for everyone right away: it sets the timers again and sends anything that fell due in the last two minutes.
- */
-async function bootTick() {
-  try {
-    for (const userId of await tickUsers()) {
-      await runUserTick(userId).catch((err) => background.error({err, user: userId}, "boot tick failed for one user"));
-    }
-    background.info("boot tick done");
-  } catch (err) {
-    background.error({err}, "boot tick failed");
-  }
-}
-
 app.listen(port, () => {
   console.log(`Server listening on port ${port}`);
-  setTimeout(bootTick, 3000);
 });
